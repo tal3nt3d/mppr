@@ -1,13 +1,13 @@
-var SNAKE_BOT = (function () {
-  var SPACE_DEPTH = 5;
-  var SPACE_MAX = 2 * SPACE_DEPTH * SPACE_DEPTH + 2 * SPACE_DEPTH;
 
+// Автоматически сгенерировано из Lab4.ipynb. Требует snake_weights.js (W1, b1, W2, b2).
+// MLP 11 -> 16 (ReLU) -> 3. Ожидает snake{x,y,dx,dy,cells:[{x,y}...],maxCells}, apple{x,y},
+// глобальные grid и canvas.
+var SNAKE_BOT = (function () {
   function mod(a, n) { return ((a % n) + n) % n; }
 
-  function torusDist(x1, y1, x2, y2, g, W_, H_) {
-    var cols = W_ / g, rows = H_ / g;
-    var dx = Math.abs(x2 - x1) / g, dy = Math.abs(y2 - y1) / g;
-    return Math.min(dx, cols - dx) + Math.min(dy, rows - dy);
+  function wrappedDelta(a, b, size) {
+    var d = mod(b - a, size);
+    return d <= size / 2 ? d : d - size;
   }
 
   function blockedSet(snake) {
@@ -18,50 +18,50 @@ var SNAKE_BOT = (function () {
     return set;
   }
 
-  function freeSpace(sx, sy, blocked, g, W_, H_) {
-    var seen = {}; seen[sx + ',' + sy] = true;
-    var q = [[sx, sy, 0]], head = 0, n = 0;
-    var dirs = [[g, 0], [-g, 0], [0, g], [0, -g]];
-    while (head < q.length) {
-      var cur = q[head++];
-      if (cur[2] >= SPACE_DEPTH) continue;
-      for (var i = 0; i < 4; i++) {
-        var nx = mod(cur[0] + dirs[i][0], W_), ny = mod(cur[1] + dirs[i][1], H_);
-        var key = nx + ',' + ny;
-        if (seen[key] || blocked[key]) continue;
-        seen[key] = true; n++;
-        q.push([nx, ny, cur[2] + 1]);
-      }
-    }
-    return n / SPACE_MAX;
+  function features(snake, apple, W_, H_) {
+    var x = snake.x, y = snake.y, dx = snake.dx, dy = snake.dy;
+    var blocked = blockedSet(snake);
+    function danger(mx, my) { return blocked[mod(x + mx, W_) + ',' + mod(y + my, H_)] ? 1 : 0; }
+    var fx = wrappedDelta(x, apple.x, W_), fy = wrappedDelta(y, apple.y, H_);
+    return [
+      danger(dx, dy), danger(-dy, dx), danger(dy, -dx),
+      dx < 0 ? 1 : 0, dx > 0 ? 1 : 0, dy < 0 ? 1 : 0, dy > 0 ? 1 : 0,
+      fx < 0 ? 1 : 0, fx > 0 ? 1 : 0, fy < 0 ? 1 : 0, fy > 0 ? 1 : 0
+    ];
   }
 
-  // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ id пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ 0..3 (0 пїЅпїЅпїЅпїЅпїЅ, 1 пїЅпїЅпїЅпїЅпїЅ, 2 пїЅпїЅпїЅпїЅпїЅпїЅ, 3 пїЅпїЅпїЅпїЅ)
-  function action(snake, apple, w, g, W_, H_) {
-    var moves = [[snake.dx, snake.dy], [snake.dy, -snake.dx], [-snake.dy, snake.dx]];
-    var blocked = blockedSet(snake);
-    var cur = torusDist(snake.x, snake.y, apple.x, apple.y, g, W_, H_);
-    var best = -Infinity, bestK = 0;
-    for (var k = 0; k < 3; k++) {
-      var nx = mod(snake.x + moves[k][0], W_), ny = mod(snake.y + moves[k][1], H_);
-      var nd = torusDist(nx, ny, apple.x, apple.y, g, W_, H_);
-      var danger = blocked[nx + ',' + ny] ? 1 : 0;
-      var f = [cur - nd, nd === 0 ? 1 : 0, danger,
-               danger ? 0 : freeSpace(nx, ny, blocked, g, W_, H_)];
-      var s = 0;
-      for (var j = 0; j < f.length; j++) s += f[j] * w[j];
-      if (s > best) { best = s; bestK = k; }   // пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅ argmax пїЅ numpy
+  function forward(x) {
+    var h = [], i, j, k, s;
+    for (j = 0; j < b1.length; j++) {
+      s = b1[j];
+      for (i = 0; i < x.length; i++) s += x[i] * W1[i][j];
+      h.push(s > 0 ? s : 0);
     }
-    var mx = moves[bestK][0], my = moves[bestK][1];
+    var out = [];
+    for (k = 0; k < b2.length; k++) {
+      s = b2[k];
+      for (j = 0; j < h.length; j++) s += h[j] * W2[j][k];
+      out.push(s);
+    }
+    return out;
+  }
+
+  // возвращает id действия 0..3 (0 влево, 1 вверх, 2 вправо, 3 вниз)
+  function action(snake, apple, g, W_, H_) {
+    var out = forward(features(snake, apple, W_, H_));
+    var best = 0;
+    for (var k = 1; k < out.length; k++) if (out[k] > out[best]) best = k;   // как np.argmax
+    var moves = [[snake.dy, -snake.dx], [snake.dx, snake.dy], [-snake.dy, snake.dx]];
+    var mx = moves[best][0], my = moves[best][1];
     if (mx < 0) return 0;
     if (my < 0) return 1;
     if (mx > 0) return 2;
     return 3;
   }
 
-  return { action: action };
+  return { action: action, features: features, forward: forward };
 })();
 
 function snakeBotAction(snake, apple) {
-  return SNAKE_BOT.action(snake, apple, W, grid, canvas.width, canvas.height);
+  return SNAKE_BOT.action(snake, apple, grid, canvas.width, canvas.height);
 }
